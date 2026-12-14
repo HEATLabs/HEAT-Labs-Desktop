@@ -7,16 +7,94 @@ const path = require('path');
 const fs = require('fs');
 const DiscordRichPresence = require('./discord-rpc');
 const AchievementManager = require('./achievements');
+const SplashMedalService = require('./steam-medal');
 
 let mainWindow;
 let titleBarCSS = '';
 let discordRPC = null;
 let achievementManager = null;
 
+// Splash screen
+let splashWindow = null;
+let splashMedalService = null;
+let mainReady = false;
+let mainRevealed = false;
+let revealScheduled = false;
+let splashShownAt = 0;
+const SPLASH_MIN_MS = 3500;
+const SPLASH_MAX_MS = 12000;
+
 // Discord Application Client ID
 const DISCORD_CLIENT_ID = '1373472140279549963';
 
-function createWindow() {
+function getWindowIcon() {
+    return process.platform === 'linux' ?
+        path.join(__dirname, '../assets/icon.png') : process.platform === 'darwin' ?
+            path.join(__dirname, '../assets/icon.icns') : path.join(__dirname, '../assets/icon.ico');
+}
+
+// ========== Splash Screen ==========
+function createSplashWindow() {
+    splashWindow = new BrowserWindow({
+        width: 720,
+        height: 460,
+        frame: false,
+        resizable: false,
+        maximizable: false,
+        minimizable: false,
+        center: true,
+        show: false,
+        backgroundColor: '#0f0f0f',
+        webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            preload: path.join(__dirname, 'splash-preload.js')
+        },
+        icon: getWindowIcon()
+    });
+
+    splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+
+    splashWindow.once('ready-to-show', () => {
+        splashShownAt = Date.now();
+        splashWindow.show();
+        tryRevealMainWindow();
+    });
+
+    // If the splash is closed early (e.g. Alt+F4), just show the app right away
+    splashWindow.on('closed', () => {
+        splashWindow = null;
+        revealMainWindow();
+    });
+}
+
+// Show the main window and close the splash
+function revealMainWindow() {
+    if (mainRevealed) return;
+    mainRevealed = true;
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.show();
+        mainWindow.focus();
+    }
+    if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.close();
+    }
+}
+
+// Reveal the main window once the site has loaded AND the splash has been visible long enough
+function tryRevealMainWindow() {
+    if (mainRevealed || revealScheduled || !mainReady || !splashShownAt) return;
+    revealScheduled = true;
+    const remaining = Math.max(0, SPLASH_MIN_MS - (Date.now() - splashShownAt));
+    setTimeout(revealMainWindow, remaining);
+}
+
+function createWindow(useSplash = true) {
+    mainReady = false;
+    mainRevealed = !useSplash;
+    revealScheduled = false;
+
     // Load the title bar CSS file
     const cssPath = path.join(__dirname, 'titlebar.css');
     try {
@@ -33,19 +111,32 @@ function createWindow() {
         minHeight: 800,
         frame: false,
         titleBarStyle: 'hidden',
+        show: !useSplash,
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
             enableRemoteModule: false,
             preload: path.join(__dirname, 'preload.js')
         },
-        icon: process.platform === 'linux' ?
-            path.join(__dirname, '../assets/icon.png') : process.platform === 'darwin' ?
-            path.join(__dirname, '../assets/icon.icns') : path.join(__dirname, '../assets/icon.ico')
+        icon: getWindowIcon()
     });
 
     // Load HEAT Labs
     mainWindow.loadURL('https://heatlabs.net');
+
+    if (useSplash) {
+        // The site finished its first paint (or failed to load, so the error page can be shown)
+        mainWindow.once('ready-to-show', () => {
+            mainReady = true;
+            tryRevealMainWindow();
+        });
+        mainWindow.webContents.once('did-fail-load', () => {
+            mainReady = true;
+            tryRevealMainWindow();
+        });
+        // Failsafe so the app can never get stuck on the splash
+        setTimeout(revealMainWindow, SPLASH_MAX_MS);
+    }
 
     mainWindow.webContents.on('did-finish-load', () => {
         mainWindow.webContents.setZoomLevel(-0.2);
@@ -73,8 +164,8 @@ function createWindow() {
 
     // Handle navigation to external links
     mainWindow.webContents.setWindowOpenHandler(({
-        url
-    }) => {
+                                                     url
+                                                 }) => {
         require('electron').shell.openExternal(url);
         return {
             action: 'deny'
@@ -296,7 +387,17 @@ function initializeAchievementManager() {
 
 // App event listeners
 app.whenReady().then(() => {
-    createWindow();
+    // Start looking up the player's highest medal right away, then show the splash
+    splashMedalService = new SplashMedalService({
+        onUpdate: (medal) => {
+            if (splashWindow && !splashWindow.isDestroyed()) {
+                splashWindow.webContents.send('splash-medal-updated', medal);
+            }
+        }
+    });
+    splashMedalService.start();
+    createSplashWindow();
+    createWindow(true);
 
     // Initialize Discord RPC
     setTimeout(() => {
@@ -328,7 +429,7 @@ app.on('window-all-closed', () => {
 
 app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-        createWindow();
+        createWindow(false);
 
         // Re-initialize Discord RPC and Achievement Manager for new window
         setTimeout(() => {
@@ -372,6 +473,11 @@ ipcMain.handle('window-close', () => {
     if (mainWindow) {
         mainWindow.close();
     }
+});
+
+// The splash screen asks for the medal to show in place of the logo
+ipcMain.handle('get-splash-medal', () => {
+    return splashMedalService ? splashMedalService.getForSplash() : null;
 });
 
 // Add IPC handlers for achievements
