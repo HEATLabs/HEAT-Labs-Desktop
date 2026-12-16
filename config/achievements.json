@@ -215,6 +215,14 @@
       "name": "P - Time Has Lost All Meaning",
       "type": "playtime",
       "requirement": 36000000
+    },
+    {
+      "id": 28,
+      "steamApiName": "VISIT_GAME_MODS",
+      "task": "Visit the Game Mods section",
+      "name": "Curious Mind",
+      "type": "visitpage",
+      "requirement": "visit_game_mods"
     }
   ]
 }

@@ -318,6 +318,15 @@ class AchievementManager {
                 requirement: 36000000,
                 type: 'playtime',
                 unlocked: false
+            },
+            {
+                id: 28,
+                steamApiName: 'VISIT_GAME_MODS',
+                name: 'Curious Mind',
+                task: 'Visit the Game Mods section',
+                requirement: 'visit_game_mods',
+                type: 'visitpage',
+                unlocked: false
             }
         ];
     }
@@ -574,6 +583,7 @@ class AchievementManager {
             'Player Statistics': 'visit_player_statistics',
             'Map Knowledge': 'visit_map_knowledge',
             'Game Guides': 'visit_community_guides',
+            'Game Mods': 'visit_game_mods',
             'Playground': 'visit_playground',
             'Game News': 'visit_game_news',
             'Asset Gallery': 'visit_asset_gallery',
